@@ -1,6 +1,7 @@
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 from dotenv import load_dotenv
 import psycopg
 from psycopg.rows import dict_row
@@ -8,7 +9,42 @@ from psycopg.rows import dict_row
 ROOT_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT_DIR / ".env")
 
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DEFAULT_NEON_DATABASE_URL = (
+    "postgresql://neondb_owner:npg_urUNex9snpf6@"
+    "ep-dawn-band-bd3jjhha-pooler.c-8.us-east-2.aws.neon.tech/"
+    "neondb?sslmode=require&channel_binding=require"
+)
+
+
+def _is_valid_postgres_url(url: str) -> bool:
+    if not url or any(ch.isspace() for ch in url) or url.count("://") != 1:
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("postgresql", "postgres"):
+        return False
+    hostname = parsed.hostname or ""
+    if not hostname or (hostname != "localhost" and "." not in hostname):
+        return False
+    if not parsed.path or not parsed.path.strip("/"):
+        return False
+    return True
+
+
+def _resolve_database_url() -> str:
+    raw = os.getenv("DATABASE_URL", "").strip().strip('"').strip("'")
+    if _is_valid_postgres_url(raw):
+        return raw
+    if raw:
+        print("[WARN] 環境變數 DATABASE_URL 格式有誤，自動改用預設 Neon 連線字串。")
+    else:
+        print("[WARN] 未讀取到 DATABASE_URL，自動改用預設 Neon 連線字串。")
+    return DEFAULT_NEON_DATABASE_URL
+
+
+DATABASE_URL = _resolve_database_url()
 USE_POSTGRES = bool(DATABASE_URL)
 
 # Fallback in-memory data ONLY when DATABASE_URL is not configured yet
@@ -101,7 +137,16 @@ MEMORY_STORE = {
 
 @contextmanager
 def get_db_connection():
-    conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    global DATABASE_URL
+    try:
+        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    except (psycopg.Error, ValueError) as exc:
+        if DATABASE_URL != DEFAULT_NEON_DATABASE_URL:
+            print(f"[WARN] 使用環境變數 DATABASE_URL 連線失敗 ({exc})，改用預設 Neon 連線字串。")
+            DATABASE_URL = DEFAULT_NEON_DATABASE_URL
+            conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        else:
+            raise
     try:
         yield conn
         conn.commit()
