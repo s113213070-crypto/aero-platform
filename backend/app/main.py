@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.db import USE_POSTGRES, init_database
@@ -47,7 +47,7 @@ def health():
 
 @app.get("/")
 def root():
-    return RedirectResponse(url="/index.html")
+    return FileResponse(FRONTEND_DIR / "index.html")
 
 
 app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
